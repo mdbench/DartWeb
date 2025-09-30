@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DartWeb</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --bg-dark: #2b2b2b;
+            --bg-darker: #1e1e1e;
+            --bg-sidebar: #333333;
+            --accent: #4CAF50;
+            --text: #e0e0e0;
+            --text-dim: #aaaaaa;
+            --border: #444444;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Fira Code', 'Consolas', monospace;
+        }
+
+        body {
+            display: flex;
+            height: 100vh;
+            background: var(--bg-dark);
+            color: var(--text);
+            overflow: hidden;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: 250px;
+            background: var(--bg-sidebar);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .logo {
+            padding: 20px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .logo img {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+        }
+
+        .file-tree {
+            padding: 10px;
+            overflow-y: auto;
+            flex-grow: 1;
+        }
+
+        .tree-item {
+            padding: 5px 10px;
+            cursor: pointer;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .tree-item:hover {
+            background: #3a3a3a;
+        }
+
+        .tree-item i {
+            color: var(--text-dim);
+            width: 20px;
+        }
+
+        /* Main Content */
+        .main-content {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .tabs {
+            display: flex;
+            background: var(--bg-darker);
+            border-bottom: 1px solid var(--border);
+        }
+
+        .tab {
+            padding: 12px 20px;
+            cursor: pointer;
+            border-right: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .tab.active {
+            background: var(--bg-dark);
+            border-bottom: 2px solid var(--accent);
+        }
+
+        .tab i {
+            color: var(--text-dim);
+        }
+
+        .editor-container {
+            flex-grow: 1;
+            position: relative;
+        }
+
+        #editor {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            font-size: 14px;
+        }
+
+        /* Footer */
+        .status-bar {
+            padding: 8px 15px;
+            background: var(--bg-darker);
+            border-top: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: var(--text-dim);
+        }
+
+        /* File Explorer */
+        #fileInput {
+            display: none;
+        }
+
+        .btn {
+            background: #3a3a3a;
+            color: var(--text);
+            border: none;
+            padding: 8px 15px;
+            margin: 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .btn:hover {
+            background: #4a4a4a;
+        }
+    </style>
+</head>
+<body>
+    <!-- Sidebar -->
+    <div class="sidebar">
+        <div class="logo">
+            <img src="DartWeb.jpg" alt="DartWeb Logo">
+            <h2>DartWeb</h2>
+        </div>
+        <button class="btn" id="importBtn">
+            <i class="fas fa-folder-open"></i> Import Folder
+        </button>
+        <input type="file" id="fileInput" webkitdirectory directory multiple>
+        <div class="file-tree" id="fileTree"></div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="main-content">
+        <div class="tabs" id="tabsContainer"></div>
+        <div class="editor-container">
+            <div id="editor"></div>
+        </div>
+        <div class="status-bar">
+            <div id="status">Ready</div>
+            <div>DartWeb v1.1.1</div>
+        </div>
+    </div>
+
+    <!-- Third-party libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.0/ace.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.0/mode-javascript.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.0/theme-monokai.min.js"></script>
+
+    <script>
+        // Initialize ACE Editor
+        const editor = ace.edit("editor");
+        editor.setTheme("ace/theme/monokai");
+        editor.session.setMode("ace/mode/javascript");
+        editor.setOptions({
+            fontSize: "12pt",
+            showPrintMargin: false,
+            wrap: true
+        });
+
+        // IndexedDB setup
+        const dbName = "OfflineIDEDB";
+        const dbVersion = 1;
+        let db;
+        let currentFile = null;
+        const openTabs = new Map();
+
+        // File tree structure
+        const fileTree = {
+            name: "root",
+            type: "folder",
+            children: []
+        };
+
+        // Initialize database
+        const initDB = () => {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(dbName, dbVersion);
+                
+                request.onerror = (event) => {
+                    console.error("Database error:", event.target.error);
+                    reject(event.target.error);
+                };
+
+                request.onupgradeneeded = (event) => {
+                    db = event.target.result;
+                    if (!db.objectStoreNames.contains('files')) {
+                        db.createObjectStore('files', { keyPath: 'path' });
+                    }
+                };
+
+                request.onsuccess = (event) => {
+                    db = event.target.result;
+                    resolve(db);
+                };
+            });
+        };
+
+        // Save file to IndexedDB
+        const saveFile = async (path, content) => {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['files'], 'readwrite');
+                const store = transaction.objectStore('files');
+                const request = store.put({ path, content });
+                
+                request.onsuccess = () => resolve();
+                request.onerror = (event) => reject(event.target.error);
+            });
+        };
+
+        // Get file from IndexedDB
+        const getFile = async (path) => {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(['files'], 'readonly');
+                const store = transaction.objectStore('files');
+                const request = store.get(path);
+                
+                request.onsuccess = (event) => {
+                    resolve(event.target.result ? event.target.result.content : null);
+                };
+                
+                request.onerror = (event) => reject(event.target.error);
+            });
+        };
+
+        // Render file tree
+        const renderFileTree = (node, parentElement) => {
+            const item = document.createElement('div');
+            item.className = 'tree-item';
+            
+            const icon = document.createElement('i');
+            icon.className = node.type === 'folder' ? 
+                'fas fa-folder' : getFileIcon(node.name);
+            
+            const text = document.createElement('span');
+            text.textContent = node.name;
+            
+            item.appendChild(icon);
+            item.appendChild(text);
+            parentElement.appendChild(item);
+            
+            if (node.type === 'folder' && node.children) {
+                item.addEventListener('click', () => {
+                    const wasOpen = item.classList.toggle('open');
+                    const childContainer = item.nextElementSibling;
+                    
+                    if (childContainer) {
+                        childContainer.style.display = wasOpen ? 'block' : 'none';
+                    }
+                });
+                
+                const childrenContainer = document.createElement('div');
+                childrenContainer.style.paddingLeft = '15px';
+                childrenContainer.style.display = 'none';
+                parentElement.appendChild(childrenContainer);
+                
+                node.children.forEach(child => {
+                    renderFileTree(child, childrenContainer);
+                });
+            } else {
+                item.addEventListener('click', () => openFile(node));
+            }
+        };
+
+        // Get file icon based on extension
+        const getFileIcon = (fileName) => {
+            const ext = fileName.split('.').pop().toLowerCase();
+            const icons = {
+                js: 'fa-brands fa-js',
+                html: 'fa-brands fa-html5',
+                css: 'fa-brands fa-css3-alt',
+                json: 'fa-solid fa-code',
+                md: 'fa-solid fa-book',
+                png: 'fa-solid fa-image',
+                jpg: 'fa-solid fa-image',
+                ico: 'fa-solid fa-image',
+                svg: 'fa-solid fa-image'
+            };
+            return icons[ext] || 'fa-solid fa-file';
+        };
+
+        // Open file in editor
+        const openFile = async (file) => {
+            currentFile = file;
+            document.getElementById('status').textContent = `Editing: ${file.path}`;
+            
+            const content = await getFile(file.path);
+            editor.session.setValue(content || '');
+            
+            // Set editor mode based on file type
+            const ext = file.name.split('.').pop();
+            const modes = {
+                js: 'javascript',
+                html: 'html',
+                css: 'css',
+                json: 'json',
+                md: 'markdown'
+            };
+            editor.session.setMode(`ace/mode/${modes[ext] || 'text'}`);
+            
+            // Add to tabs if not already open
+            if (!openTabs.has(file.path)) {
+                addTab(file);
+            }
+        };
+
+        // Add tab for opened file
+        const addTab = (file) => {
+            openTabs.set(file.path, file);
+            
+            const tab = document.createElement('div');
+            tab.className = 'tab';
+            tab.dataset.path = file.path;
+            
+            const icon = document.createElement('i');
+            icon.className = getFileIcon(file.name);
+            
+            const text = document.createElement('span');
+            text.textContent = file.name;
+            
+            const close = document.createElement('i');
+            close.className = 'fas fa-times';
+            close.style.marginLeft = '10px';
+            close.style.cursor = 'pointer';
+            
+            tab.appendChild(icon);
+            tab.appendChild(text);
+            tab.appendChild(close);
+            
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                openFile(file);
+            });
+            
+            close.addEventListener('click', (e) => {
+                e.stopPropagation();
+                closeTab(file.path);
+            });
+            
+            document.getElementById('tabsContainer').appendChild(tab);
+            tab.classList.add('active');
+        };
+
+        // Close tab
+        const closeTab = (path) => {
+            const tab = document.querySelector(`.tab[data-path="${path}"]`);
+            if (tab) tab.remove();
+            openTabs.delete(path);
+        };
+
+        // Process directory upload
+        const processDirectory = async (files) => {
+            const fileTreeContainer = document.getElementById('fileTree');
+            fileTreeContainer.innerHTML = '';
+            
+            for (const file of files) {
+                const path = file.webkitRelativePath || file.name;
+                const content = await readFileAsText(file);
+                
+                // Save to IndexedDB
+                await saveFile(path, content);
+                
+                // Build file tree structure
+                addToFileTree(path, file.name);
+            }
+            
+            // Render file tree
+            fileTree.children.forEach(child => {
+                renderFileTree(child, fileTreeContainer);
+            });
+        };
+
+        // Add file to tree structure
+        const addToFileTree = (path, name) => {
+            const parts = path.split('/');
+            let currentNode = fileTree;
+            
+            for (let i = 0; i < parts.length; i++) {
+                const part = parts[i];
+                const isFile = i === parts.length - 1;
+                
+                let child = currentNode.children.find(
+                    c => c.name === part && c.type === (isFile ? 'file' : 'folder')
+                );
+                
+                if (!child) {
+                    child = {
+                        name: part,
+                        type: isFile ? 'file' : 'folder',
+                        path: isFile ? path : null,
+                        children: isFile ? null : []
+                    };
+                    currentNode.children.push(child);
+                }
+                
+                currentNode = child;
+            }
+        };
+
+        // Read file as text
+        const readFileAsText = (file) => {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsText(file);
+            });
+        };
+
+        // Initialize application
+        window.addEventListener('DOMContentLoaded', async () => {
+            await initDB();
+            
+            // Setup event listeners
+            document.getElementById('importBtn').addEventListener('click', () => {
+                document.getElementById('fileInput').click();
+            });
+            
+            document.getElementById('fileInput').addEventListener('change', (e) => {
+                processDirectory(Array.from(e.target.files));
+            });
+            
+            // Auto-save functionality
+            editor.session.on('change', () => {
+                if (currentFile) {
+                    saveFile(currentFile.path, editor.session.getValue());
+                }
+            });
+            
+            // Load initial content if any
+            const initialFiles = await new Promise(resolve => {
+                const transaction = db.transaction(['files'], 'readonly');
+                const store = transaction.objectStore('files');
+                const request = store.getAll();
+                
+                request.onsuccess = (e) => resolve(e.target.result);
+            });
+            
+            if (initialFiles && initialFiles.length > 0) {
+                initialFiles.forEach(file => {
+                    addToFileTree(file.path, file.path.split('/').pop());
+                });
+                
+                fileTree.children.forEach(child => {
+                    renderFileTree(child, document.getElementById('fileTree'));
+                });
+            }
+        });
+    </script>
+</body>
+</html>
